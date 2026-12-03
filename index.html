@@ -36,6 +36,7 @@ h2{font:italic 500 27px/1.25 "Playfair Display",Georgia,serif;margin:34px 0 4px}
 .wrap{overflow:auto;max-height:calc(100vh - 40px);border:1px solid var(--line);border-radius:8px}
 thead th{position:sticky;top:0;z-index:2;box-shadow:inset 0 -1px 0 var(--line)}
 tr.tot td{font-weight:600;color:#fff;border-top:1px solid #3a4152}
+td .g2,td .s2{display:block;font-size:12px;line-height:1.4;font-weight:500} td .s2{color:var(--mute)}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;}
 th,td{padding:11px 14px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
 th:nth-child(2),td:nth-child(2){text-align:left;white-space:normal}
@@ -364,7 +365,7 @@ function renderTrend(){
   const rate=gapY>1?"CAGR":"Growth";
   $("title").textContent=`${SEG[S.seg]}${fuel}: ${what}, ${many?`FY${first.f} to FY${last.f}`:`FY${first.f}`}`;
   const prog=d.find(x=>x.on);
-  $("sub").textContent=(many?`${d.length} years: ${d.map(x=>x.name).join(", ")}.`:"Ctrl+click more years to see the trend.")+(prog?` ${prog.op.name} is in progress (${prog.done} of ${prog.total} days), so it shows the run-rate.`:"");
+  $("sub").textContent=(many?`${d.length} years: ${d.map(x=>x.name).join(", ")}.`:"Ctrl+click more years to see the trend.")+' Under each number: growth vs a year earlier, then market share.'+(prog?` ${prog.op.name} is in progress (${prog.done} of ${prog.total} days), so it shows the run-rate.`:"");
   const card=(l,v,c="")=>`<div class="card ${c}"><small>${l}</small><b>${v}</b></div>`;
   let cards=card(`${first.name}${first.on?" (run-rate)":""}`,fmt(first.E),first.on?"rr":"");
   if(many) cards+=card(`${last.name}${last.on?" (run-rate)":""}`,fmt(last.E),last.on?"rr":"")+card(gapY>1?`CAGR over ${gapY} years`:"Growth",cg(first.E,last.E));
@@ -373,14 +374,12 @@ function renderTrend(){
   if(S.focus&&cs.includes(S.focus)) cards+=card(`${S.focus}${many?`: share ${pc(SH(first,S.focus))} → ${pc(SH(last,S.focus))}`:`: share ${pc(SH(first,S.focus))}`}`,`${many?cg(V(first,S.focus),V(last,S.focus)):fmt(V(first,S.focus))}`,"rr");
   $("cards").innerHTML=cards;
   /* columns */
-  const yc=d.map((x,i)=>({k:i===d.length-1?"last":"y"+x.f,h:`${!many&&multi?"Total<br>":""}${x.name}${x.on?"<br>run-rate":""}`,c:x.on?"rr":"",v:c=>V(x,c),s:v=>fmt(v)}));
-  const mc=!many&&multi?first.parts.map((pt,j)=>({k:"m"+j,h:`${pt.name}${pt.on?"<br>run-rate":""}`,c:pt.on?"rr":"",v:c=>pt.e[c]||0,s:v=>fmt(v)})):[];
-  const vc=mc.concat(yc);
-  const cols=vc.concat(many?[
-    {k:"cagr",h:rate,v:c=>cagr(V(first,c),V(last,c)),s:(v,c)=>cg(V(first,c),V(last,c))},
-    {k:"sh",h:`Share<br>${first.name} → ${last.name}`,v:c=>SH(last,c),s:(v,c)=>`${pc(SH(first,c))} → ${pc(SH(last,c))}`},
-    {k:"dsh",h:"Change<br>in share",c:"rr",v:c=>first.E<100?null:SH(last,c)-SH(first,c),s:v=>pts(v)}]
-    :[{k:"sh",h:"Share",v:c=>SH(first,c),s:v=>pc(v)}]);
+  /* each cell: units, growth against the same months a year earlier, share of the market at that time */
+  const pri=(ps,c)=>ps.every(pt=>pt.prior)?ps.reduce((s,pt)=>s+(pt.prior[c]||0),0):null;
+  const yc=d.map((x,i)=>({k:i===d.length-1?"last":"y"+x.f,h:`${!many&&multi?"Total<br>":""}${x.name}${x.on?"<br>run-rate":""}`,c:x.on?"rr":"",v:c=>V(x,c),pr:c=>pri(x.parts,c),tot:x.E}));
+  const mc=!many&&multi?first.parts.map((pt,j)=>({k:"m"+j,h:`${pt.name}${pt.on?"<br>run-rate":""}`,c:pt.on?"rr":"",v:c=>pt.e[c]||0,pr:c=>pri([pt],c),tot:pt.E})):[];
+  const vc=mc.concat(yc), cols=vc;
+  const cell=(u,b,tot)=>`${fmt(u)}<span class="g2">${growth(u,b)}</span><span class="s2">${pc(tot?u/tot*100:null)} share</span>`;
   const th=(key,label,c="")=>{const act=S.sort===key; return `<th class="${c}"${act?` aria-sort="${S.dir<0?"descending":"ascending"}"`:""}><button data-k="${key}" title="Sort"><span>${label}</span><i>${act?(S.dir<0?"▼":"▲"):"▲▼"}</i></button></th>`};
   $("thead").innerHTML="<tr><th>S.No.</th>"+th("name","Company")+cols.map(c=>th(c.k,c.h,c.c||"")).join("")+"</tr>";
   document.querySelectorAll("th button").forEach(b=>b.onclick=()=>{const key=b.dataset.k; S.dir=S.sort===key?-S.dir:key==="name"?1:-1; S.sort=key; render()});
@@ -388,9 +387,8 @@ function renderTrend(){
   const sc=cols.find(c=>c.k===S.sort)||yc[yc.length-1], plain=(S.sort==="last"||!cols.some(c=>c.k===S.sort)&&S.sort!=="name")&&S.dir<0;
   if(S.sort==="name") show.sort((x,y)=>S.dir*x.localeCompare(y));
   else if(!plain) show.sort((x,y)=>{const m=sc.v(x), n=sc.v(y); return m===null||n===null?(m===null)-(n===null):S.dir*(m-n)});
-  const grp=(l,list)=>{const f=x=>list.reduce((s,c)=>s+V(x,c),0); return `<tr><td></td><td>${l}</td>`+vc.map(col=>`<td class="${col.c}">${fmt(list.reduce((s,c)=>s+col.v(c),0))}</td>`).join("")+
-    (many?`<td>${cg(f(first),f(last))}</td><td>${pc(first.E?f(first)/first.E*100:null)} → ${pc(last.E?f(last)/last.E*100:null)}</td><td class="rr">${first.E<100?pts(null):pts((last.E?f(last)/last.E*100:0)-(first.E?f(first)/first.E*100:0))}</td>`:`<td>${pc(first.E?f(first)/first.E*100:null)}</td>`)+"</tr>"};
-  let h=show.map((c,i)=>`<tr data-c="${esc(c)}" class="${c===S.focus?"focus":""}"><td>${plain?cs.indexOf(c)+1:i+1}</td><td>${esc(c)}</td>`+cols.map(col=>`<td class="${col.c||""}">${col.s(col.v(c),c)}</td>`).join("")+"</tr>").join("");
+  const grp=(l,list)=>`<tr><td></td><td>${l}</td>`+vc.map(col=>{const u=list.reduce((s,c)=>s+col.v(c),0), b=list.every(c=>col.pr(c)!==null)?list.reduce((s,c)=>s+col.pr(c),0):null; return `<td class="${col.c}">${cell(u,b,col.tot)}</td>`}).join("")+"</tr>";
+  let h=show.map((c,i)=>`<tr data-c="${esc(c)}" class="${c===S.focus?"focus":""}"><td>${plain?cs.indexOf(c)+1:i+1}</td><td>${esc(c)}</td>`+cols.map(col=>`<td class="${col.c||""}">${cell(col.v(c),col.pr(c),col.tot)}</td>`).join("")+"</tr>").join("");
   if(rest.length) h+=grp(`${rest.length} smaller companies`,rest);
   if(d.some(x=>x.s.Others)) h+=grp("Other small makers",["Others"]);
   $("tbody").innerHTML=h;
@@ -398,7 +396,8 @@ function renderTrend(){
   focusBar(!S.focus||cs.includes(S.focus)?"":`No ${SEG[S.seg]}${fuel} sales in these years`);
   $("more").hidden=cs.length<=16; $("more").textContent=S.all?"Show top 15 only":"Show all companies"; $("more").onclick=()=>{S.all=!S.all;render()};
   $("foot").innerHTML=(multi?`Each column adds up ${what} of that financial year. `:`Each column is the whole ${S.mode==="fy"?"financial year":S.mode==="quarter"?"quarter":"month"}. `)+`${prog?`A ${S.mode==="fy"?"year":S.mode==="quarter"?"quarter":"month"} still in progress shows the run-rate (sales to date ÷ days done × days in the period)${S.mode==="month"?"":", which can be too high after the festive months"}. `:""}`+
-    (many?`${rate} = ${gapY>1?`average yearly growth from ${first.name} to ${last.name}`:`growth from ${first.name} to ${last.name}`}. Share = company units ÷ all ${SEG[S.seg]}${fuel} units. pts = percentage points. n.m. = fewer than 100 units in the first year. `:"")+
+    `Under each number: growth against the same ${multi?"months":S.mode==="fy"?"period":S.mode==="quarter"?"quarter":"month"} a year earlier (– when that year is not in the files; n.m. = fewer than 100 units), then share of all ${SEG[S.seg]}${fuel} units at that time. `+
+    (many?`${rate} in the cards = ${gapY>1?`average yearly growth from ${first.name} to ${last.name}`:`growth from ${first.name} to ${last.name}`}. `:"")+
     "Sorting applies to the companies shown; grouped rows stay at the bottom. Hybrids count as ICE. Source: Vahan, Ministry of Road Transport and Highways; believed to exclude Telangana.";
   trend={d,multi,focus:S.focus&&cs.includes(S.focus)?S.focus:"",seg:SEG[S.seg]+fuel,V,SH}; drawTrend();
 }
