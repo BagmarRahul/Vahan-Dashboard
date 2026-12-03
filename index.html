@@ -40,6 +40,7 @@ th:nth-child(2),td:nth-child(2){text-align:left;white-space:normal}
 th:first-child,td:first-child{text-align:center;width:52px;color:var(--mute)}
 th{font-weight:500;color:var(--mute);background:var(--panel);font-size:13px;vertical-align:bottom;line-height:1.35}
 td.rr,th.rr{background:var(--rr)} th.rr{color:#a9c8fb}
+td.sep,th.sep{border-left:1px solid #3a4152}
 tr[data-c]{cursor:pointer}
 tr.focus td,tr.focus:hover td:not(.rr){background:rgba(71,132,225,.3);font-weight:600;color:#fff} tr.focus td:first-child{box-shadow:inset 4px 0 0 var(--blue)}
 tbody tr:last-child td{border-bottom:0}
@@ -114,7 +115,7 @@ const [ay,am,ad] = D.asof.split("-").map(Number), ASOF = utc(ay,am-1,ad);
 const fyOf = (y,m) => (m>=4 ? y+1 : y) % 100;             // FY27 = Apr 2026 - Mar 2027
 const nowFY = fyOf(ay,am), firstY = D.first[0], firstM = D.first[1];
 const firstFY = fyOf(firstY, firstM) + (firstM===4 ? 0 : 1);  // first full financial year in the files
-const S = {years:null, lastClick:null, seg:"2W", fuel:"all", mode:"month", fy:nowFY, idx:null, all:false, focus:"", view:"growth", sort:"cur", dir:-1};
+const S = {years:null, lastClick:null, idxs:null, idxsMode:null, lastIdx:null, seg:"2W", fuel:"all", mode:"month", fy:nowFY, idx:null, all:false, focus:"", view:"master", sort:"cur", dir:-1};
 try{S.focus=localStorage.getItem("vahanFocus")||""}catch(e){}
 function setFocus(c){S.focus=c; try{localStorage.setItem("vahanFocus",c)}catch(e){} render()}
 
@@ -156,7 +157,9 @@ function latest(mode,fy){const ps=periods(mode,fy); let i=-1; ps.forEach((p,k)=>
 
 function render(){
   if(S.idx===null) S.idx = latest(S.mode,S.fy);
-  $("tabs").replaceChildren(...[["growth","Growth"],["share","Market share"],["contrib","Contribution"],["focus","Focus company"],["trend","Trend"]].map(([k,v])=>btn(v,S.view===k,()=>go({view:k,sort:k==="focus"?"m":k==="contrib"?"chg":k==="trend"?"last":"cur",dir:k==="focus"?1:-1}))));
+  if(S.mode!=="fy"&&(S.idxsMode!==S.mode||!S.idxs||!S.idxs.length)){S.idxs=[S.idx]; S.idxsMode=S.mode; S.lastIdx=null}
+  if(S.mode!=="fy"&&S.view!=="trend"){const ok=S.idxs.filter(i=>started(periods(S.mode,S.fy)[i])); S.idxs=ok.length?ok:[latest(S.mode,S.fy)]; S.idx=S.idxs[S.idxs.length-1]}
+  $("tabs").replaceChildren(...[["master","Master"],["growth","Growth"],["share","Market share"],["contrib","Contribution"],["focus","Focus company"],["trend","Trend"]].map(([k,v])=>btn(v,S.view===k,()=>go({view:k,sort:k==="focus"?"m":k==="contrib"?"chg":k==="trend"?"last":"cur",dir:k==="focus"?1:-1}))));
   $("seg").replaceChildren(...Object.entries(SEG).map(([k,v])=>btn(v,S.seg===k,()=>go({seg:k}))));
   $("fuel").replaceChildren(...[["all","All"],["ice","ICE"],["ev","EV"]].map(([k,v])=>btn(v,S.fuel===k,()=>go({fuel:k}))));
   $("mode").replaceChildren(...[["month","Month"],["quarter","Quarter"],["fy","Financial year"]].map(([k,v])=>btn(v,S.mode===k,()=>go({mode:k,fy:nowFY,idx:latest(k,nowFY)}))));
@@ -172,42 +175,59 @@ function render(){
     const lab=document.createElement("span"); lab.className="fy"; lab.textContent="FY"+S.fy;
     const prev=btn("‹",false,()=>go({fy:S.fy-1,idx:latest(S.mode,S.fy-1)}),S.fy<=firstFY), next=btn("›",false,()=>go({fy:S.fy+1,idx:latest(S.mode,S.fy+1)}),S.fy>=nowFY);
     prev.className=next.className="step"; prev.setAttribute("aria-label","Previous financial year"); next.setAttribute("aria-label","Next financial year");
-    box.replaceChildren(prev,lab,next,...periods(S.mode,S.fy).map((p,i)=>btn(p.label+live(p),S.idx===i,()=>go({idx:i}),!started(p))));
+    const pickM=(i,e)=>{let set=new Set(S.idxs);
+      if(e.shiftKey&&S.lastIdx!==null){for(let x=Math.min(S.lastIdx,i);x<=Math.max(S.lastIdx,i);x++) if(started(periods(S.mode,S.fy)[x])) set.add(x)}
+      else if(e.ctrlKey||e.metaKey){set.has(i)?set.delete(i):set.add(i); if(!set.size) set.add(i)}
+      else set=new Set([i]);
+      S.lastIdx=i; const ix=[...set].sort((a,b)=>a-b); go({idxs:ix, idx:ix[ix.length-1]})};
+    const hint=document.createElement("span"); hint.className="hint"; hint.textContent=`Ctrl+click to add ${S.mode==="month"?"months":"quarters"} together, Shift+click for a range`;
+    box.replaceChildren(prev,lab,next,...periods(S.mode,S.fy).map((p,i)=>btn(p.label+live(p),S.idxs.includes(i),e=>pickM(i,e),!started(p))),hint);
   }
   if(fview) return renderFocus();
   months=null; trend=null; document.querySelector(".wrap").style.display="";
-  const p = periods(S.mode,S.fy)[S.idx], q = shift(p), on = ongoing(p), base = hasData(q);
-  const cur = sums(p), old = base ? sums(q) : {};
-  const total = (endOf(p)-startOf(p))/DAY+1, done = on ? (ASOF-startOf(p))/DAY+1 : total, k = total/done;
-  const sum = o => Object.values(o).reduce((a,b)=>a+b,0), T=sum(cur), O=base?sum(old):null;
-  const qn = S.mode==="month" ? `${MN[q.m-1]} ${q.y}` : S.mode==="quarter" ? `Q${S.idx+1} FY${S.fy-1}` : `FY${S.fy-1}`;
-  const end = S.mode==="month"?"month":S.mode==="quarter"?"quarter":"year";
+  const ix = S.mode==="fy" ? [S.idx] : S.idxs, ps = ix.map(i=>periods(S.mode,S.fy)[i]), many = ps.length>1;
+  const p = ps[0], q = shift(p), op = ps.find(ongoing), on = !!op, base = ps.every(x=>hasData(shift(x)));
+  const cur = {}, old = {}, ex = {};
+  for(const x of ps){
+    const tt=(endOf(x)-startOf(x))/DAY+1, dn=ongoing(x)?(ASOF-startOf(x))/DAY+1:tt;
+    for(const [c,n] of Object.entries(sums(x))){cur[c]=(cur[c]||0)+n; ex[c]=(ex[c]||0)+n*tt/dn}
+    if(base) for(const [c,n] of Object.entries(sums(shift(x)))) old[c]=(old[c]||0)+n;
+  }
+  const total = op ? (endOf(op)-startOf(op))/DAY+1 : 0, done = op ? (ASOF-startOf(op))/DAY+1 : 0;
+  const sum = o => Object.values(o).reduce((a,b)=>a+b,0), T=sum(cur), O=base?sum(old):null, ET=sum(ex);
+  const plab = many ? tLabel() : "", pname = many ? `${plab} FY${S.fy}` : p.name;
+  const qn = many ? `${plab} FY${S.fy-1}` : S.mode==="month" ? `${MN[q.m-1]} ${q.y}` : S.mode==="quarter" ? `Q${S.idx+1} FY${S.fy-1}` : `FY${S.fy-1}`;
+  const end = many?"period":S.mode==="month"?"month":S.mode==="quarter"?"quarter":"year";
   const fuel = S.fuel==="all"?"":S.fuel==="ev"?" EV":" ICE";
-  $("title").textContent = `${SEG[S.seg]}${fuel}, ${p.name}`;
-  $("sub").textContent = on ? `In progress: ${done} of ${total} days done, up to ${date(ASOF)}. Compared with the full ${qn}.` : `Finished period${span(p)?" ("+span(p)+")":""}. Compared with ${base?"the full ":""}${qn}${base?"":", which is not in the files"}.`;
+  $("title").textContent = `${SEG[S.seg]}${fuel}, ${pname}`;
+  $("sub").textContent = on ? `${many?op.name+" in progress":"In progress"}: ${done} of ${total} days done, up to ${date(ASOF)}. Compared with the full ${qn}.` : `Finished period${!many&&span(p)?" ("+span(p)+")":""}. Compared with ${base?"the full ":""}${qn}${base?"":", which is not in the files"}.`;
   const card=(l,v,c="")=>`<div class="card ${c}"><small>${l}</small><b>${v}</b></div>`;
-  const C=c=>cur[c]||0, B=c=>old[c]||0, add=(f,l)=>l.reduce((s,c)=>s+f(c),0);
+  const C=c=>cur[c]||0, B=c=>old[c]||0, Ex=c=>ex[c]||0, add=(f,l)=>l.reduce((s,c)=>s+f(c),0);
   let cs=[...new Set([...Object.keys(cur),...Object.keys(old)])].filter(c=>c!=="Others" && (C(c)||B(c)));
   cs.sort((x,y)=>C(y)-C(x)||B(y)-B(x));
-  const share=S.view==="share", contrib=S.view==="contrib", okBase=base&&O>=100;
+  const share=S.view==="share", contrib=S.view==="contrib", master=S.view==="master", okBase=base&&O>=100;
   /* each column: key, header, number used for sorting (null sorts last), and what is shown; a = units now, b = units last year */
   const gval=(a,b)=>!base||b<100?null:a/b-1;
   const gain=(a,b)=>!okBase||T<100?null:(a/T-b/O)*100;
   const was={k:"old",h:`${qn}${share?" share":""}<br>(full ${end})`,v:(a,b)=>share?(okBase?b/O*100:null):base?b:null,s:share?x=>pc(x):x=>x===null?"–":fmt(x)};
-  const now=share?{k:"cur",h:on?"Share<br>to date":`${p.name}<br>share`,v:a=>T?a/T*100:null,s:pc}:{k:"cur",h:on?"Sales to date":p.name,v:a=>a,s:fmt};
-  const chg=(a,b)=>base?a*k-b:null, con=(a,b)=>okBase?(a*k-b)/O*100:null;
-  const cols=contrib?[was,on?{k:"rr",h:`Run-rate<br>expected full ${end}`,v:a=>a*k,s:fmt}:now,
+  const now=share?{k:"cur",h:on?"Share<br>to date":`${pname}<br>share`,v:a=>T?a/T*100:null,s:pc}:{k:"cur",h:on?"Sales to date":pname,v:a=>a,s:fmt};
+  const chg=(a,b,e)=>base?e-b:null, con=(a,b,e)=>okBase?(e-b)/O*100:null;
+  const grow={k:"gr",h:on?"Expected<br>growth":"Growth",c:on?"rr":"",v:(a,b,e)=>gval(on?e:a,b),s:(x,a,b,e)=>growth(on?e:a,base?b:null)};
+  const cols=master?[was,now].concat(on?[{k:"rr",h:`Run-rate<br>expected full ${end}`,c:"rr",v:(a,b,e)=>e,s:fmt}]:[],[grow,
+      {k:"olds",h:`${qn} share<br>(full ${end})`,c:"sep",v:(a,b)=>okBase?b/O*100:null,s:pc},
+      {k:"curs",h:on?"Share<br>to date":`${pname}<br>share`,v:a=>T?a/T*100:null,s:pc},
+      {k:"gain",h:"Gain / loss<br>in share",c:"rr",v:gain,s:x=>base?pts(x):'<span class="na">–</span>'}])
+    :contrib?[was,on?{k:"rr",h:`Run-rate<br>expected full ${end}`,v:(a,b,e)=>e,s:fmt}:now,
       {k:"chg",h:on?"Expected change<br>in units":"Change<br>in units",c:"rr",v:chg,s:units},
       {k:"con",h:"Contribution<br>to growth",c:"rr",v:con,s:x=>base?pts(x):'<span class="na">–</span>'}]
     :share?[was,now,{k:"gain",h:"Gain / loss<br>in share",c:"rr",v:gain,s:x=>base?pts(x):'<span class="na">–</span>'}]
-    :[was,now].concat(on?[{k:"rr",h:`Run-rate<br>expected full ${end}`,c:"rr",v:a=>a*k,s:fmt}]:[],
-      [{k:"gr",h:on?"Expected<br>growth":"Growth",c:on?"rr":"",v:(a,b)=>gval(on?a*k:a,b),s:(x,a,b)=>growth(on?a*k:a,base?b:null)}]);
+    :[was,now].concat(on?[{k:"rr",h:`Run-rate<br>expected full ${end}`,c:"rr",v:(a,b,e)=>e,s:fmt}]:[],[grow]);
   if(contrib){
-    const ranked=cs.map(c=>[c,chg(C(c),B(c))]).filter(x=>x[1]!==null).sort((x,y)=>y[1]-x[1]), g=ranked[0], l=ranked[ranked.length-1];
-    const nm=(lab,c,x,cl="")=>card(lab,`${esc(c)}<br><span class="pt">${units(x)} &nbsp;${pts(con(C(c),B(c)))}</span>`,"name "+cl);
-    $("cards").innerHTML=card(on?"Expected change, whole market":"Change, whole market",`${units(base?T*k-O:null)}<br><span class="pt">${growth(T*k,O)}</span>`,"name")+
+    const ranked=cs.map(c=>[c,chg(C(c),B(c),Ex(c))]).filter(x=>x[1]!==null).sort((x,y)=>y[1]-x[1]), g=ranked[0], l=ranked[ranked.length-1];
+    const nm=(lab,c,x,cl="")=>card(lab,`${esc(c)}<br><span class="pt">${units(x)} &nbsp;${pts(con(C(c),B(c),Ex(c)))}</span>`,"name "+cl);
+    $("cards").innerHTML=card(on?"Expected change, whole market":"Change, whole market",`${units(base?ET-O:null)}<br><span class="pt">${growth(ET,O)}</span>`,"name")+
       (g&&g[1]>0?nm("Added the most",g[0],g[1]):"")+(l&&l[1]<0?nm("Took away the most",l[0],l[1]):"")+
-      (S.focus&&cs.includes(S.focus)&&base?nm("Focus company",S.focus,chg(C(S.focus),B(S.focus)),"rr"):"");
+      (S.focus&&cs.includes(S.focus)&&base?nm("Focus company",S.focus,chg(C(S.focus),B(S.focus),Ex(S.focus)),"rr"):"");
   }else if(share){
     const ranked=cs.map(c=>[c,gain(C(c),B(c))]).filter(x=>x[1]!==null).sort((x,y)=>y[1]-x[1]);
     const nm=(l,x,c="")=>card(l,`${esc(x[0])}<br><span class="pt">${pts(x[1])}</span>`,"name "+c);
@@ -217,34 +237,38 @@ function render(){
       (S.focus&&cs.includes(S.focus)?card("Focus company",`${esc(S.focus)}<br><span class="pt">${pc(T?C(S.focus)/T*100:null)} &nbsp;${base?pts(gain(C(S.focus),B(S.focus))):""}</span>`,"name rr"):"");
   }else
     $("cards").innerHTML = card(on?"Sales to date":"Sales",fmt(T)) + card(`${qn} (full ${end})`,base?fmt(O):"–") +
-      (on ? card(`Run-rate: expected by end of ${end}`,fmt(T*k),"rr")+card(`Expected growth`,growth(T*k,O),"rr") : card("Growth",growth(T,O)));
+      (on ? card(`Run-rate: expected by end of ${end}`,fmt(ET),"rr")+card(`Expected growth`,growth(ET,O),"rr") : card("Growth",growth(T,O)))+
+      (master&&S.focus&&cs.includes(S.focus)?card(`${esc(S.focus)}: ${on?"expected growth":"growth"} and share`,`${growth(on?Ex(S.focus):C(S.focus),base?B(S.focus):null)}<br><span class="pt">${pc(T?C(S.focus)/T*100:null)} &nbsp;${base?pts(gain(C(S.focus),B(S.focus))):""}</span>`,"name rr"):"");
   const th=(key,label,c="")=>{const act=S.sort===key; return `<th class="${c}"${act?` aria-sort="${S.dir<0?"descending":"ascending"}"`:""}><button data-k="${key}" title="Sort"><span>${label}</span><i>${act?(S.dir<0?"▼":"▲"):"▲▼"}</i></button></th>`};
   $("thead").innerHTML="<tr><th>S.No.</th>"+th("name","Company")+cols.map(c=>th(c.k,c.h,c.c||"")).join("")+"</tr>";
   document.querySelectorAll("th button").forEach(b=>b.onclick=()=>{const key=b.dataset.k; S.dir=S.sort===key?-S.dir:key==="name"?1:-1; S.sort=key; render()});
-  const big=contrib&&base?[...cs].sort((x,y)=>Math.abs(chg(C(y),B(y)))-Math.abs(chg(C(x),B(x)))):cs;   // contribution shows the 15 biggest changes
+  const big=contrib&&base?[...cs].sort((x,y)=>Math.abs(chg(C(y),B(y),Ex(y)))-Math.abs(chg(C(x),B(x),Ex(x)))):cs;   // contribution shows the 15 biggest changes
   const show=cs.filter(c=>S.all||cs.length<=16||big.indexOf(c)<15||c===S.focus), rest=cs.filter(c=>!show.includes(c));
   const sc=cols.find(c=>c.k===S.sort)||now, plain=S.sort==="cur"&&S.dir<0;   // plain = normal order, numbered by real rank
   if(S.sort==="name") show.sort((x,y)=>S.dir*x.localeCompare(y));
-  else if(!plain) show.sort((x,y)=>{const m=sc.v(C(x),B(x)), n=sc.v(C(y),B(y)); return m===null||n===null ? (m===null)-(n===null) : S.dir*(m-n)});
+  else if(!plain) show.sort((x,y)=>{const m=sc.v(C(x),B(x),Ex(x)), n=sc.v(C(y),B(y),Ex(y)); return m===null||n===null ? (m===null)-(n===null) : S.dir*(m-n)});
   /* places moved against last year's rank; equal units share a rank */
   const rank=(f,c)=>1+cs.filter(x=>f(x)>f(c)).length;
   const move=c=>{
-    if(!share||!okBase||!C(c)) return "";
+    if(!(share||master)||!okBase||!C(c)) return "";
     if(!B(c)) return '<span class="mv na">New</span>';
     const m=rank(B,c)-rank(C,c), s=Math.abs(m)===1?"place":"places";
     return m ? `<span class="mv ${m>0?"up":"down"}" title="${m>0?"Up":"Down"} ${Math.abs(m)} ${s} (was number ${rank(B,c)})">${m>0?"▲":"▼"} ${Math.abs(m)}</span>` : "";
   };
-  drawBridge(contrib&&okBase ? {cs,C,B,T,O,k,on,chg,con,oldName:qn,newName:p.name,end,others:[C("Others"),B("Others")]} : null);
-  const row=(no,n,a,b,co)=>`<tr${co?` data-c="${esc(n)}"`:""} class="${co&&n===S.focus?"focus":""}"><td>${no}</td><td>${esc(n)}${co?move(n):""}</td>`+cols.map(c=>`<td class="${c.c||""}">${c.s(c.v(a,b),a,b)}</td>`).join("")+"</tr>";
-  let h=show.map((c,i)=>row(plain?cs.indexOf(c)+1:i+1,c,C(c),B(c),true)).join("");
-  if(rest.length) h+=row("",`${rest.length} ${contrib?"other":"smaller"} companies`,add(C,rest),add(B,rest));
-  if(C("Others")||B("Others")) h+=row("","Other small makers",C("Others"),B("Others"));
+  drawBridge(contrib&&okBase ? {cs,C,B,Ex,T,O,ET,on,chg,con,oldName:qn,newName:pname,end,others:[C("Others"),B("Others"),Ex("Others")]} : null);
+  const row=(no,n,a,b,e,co)=>`<tr${co?` data-c="${esc(n)}"`:""} class="${co&&n===S.focus?"focus":""}"><td>${no}</td><td>${esc(n)}${co?move(n):""}</td>`+cols.map(c=>`<td class="${c.c||""}">${c.s(c.v(a,b,e),a,b,e)}</td>`).join("")+"</tr>";
+  let h=show.map((c,i)=>row(plain?cs.indexOf(c)+1:i+1,c,C(c),B(c),Ex(c),true)).join("");
+  if(rest.length) h+=row("",`${rest.length} ${contrib?"other":"smaller"} companies`,add(C,rest),add(B,rest),add(Ex,rest));
+  if(C("Others")||B("Others")) h+=row("","Other small makers",C("Others"),B("Others"),Ex("Others"));
   $("tbody").innerHTML=h;
   document.querySelectorAll("tr[data-c]").forEach(r=>r.onclick=()=>setFocus(r.dataset.c===S.focus?"":r.dataset.c));
   focusBar(cs.includes(S.focus)?"":`No ${SEG[S.seg]}${fuel} sales in this period or last year`);
   $("more").hidden=cs.length<=16; $("more").textContent=S.all?(contrib?"Show 15 biggest changes only":"Show top 15 only"):"Show all companies";
   $("more").onclick=()=>{S.all=!S.all;render()};
-  $("foot").innerHTML=(contrib?`Contribution = company's change in units ÷ all ${SEG[S.seg]}${fuel} units last year. All rows add up to the market's growth. pts = percentage points. `+(on?`For a ${end} in progress, the change uses the run-rate: sales to date ÷ ${done} days done × ${total} days${S.mode==="month"?"":"; a festive month can push it too high"}. `:""):share?`Share = company units ÷ all ${SEG[S.seg]}${fuel} units. pts = percentage points. The arrow next to a company is how many places it moved against its rank last year. n.m. = too few units to compare.`+(on?` The ${end} is not over, so share to date is compared with the full ${qn}.`:"")+" ":
+  const rrNote=on?`Run-rate = sales to date ÷ ${done} days done × ${total} days in the ${end}. It assumes the same daily pace for the rest of the ${end}${S.mode==="month"?"":", so a festive month can push it too high"}. `:"";
+  if(master) $("foot").innerHTML=rrNote+`Growth: n.m. = fewer than 100 units last year. Share = company units ÷ all ${SEG[S.seg]}${fuel} units${on?`; share to date is compared with the full ${qn}`:""}. pts = percentage points. The arrow next to a company is how many places it moved against its rank last year. `+
+    "Sorting applies to the companies shown; grouped rows stay at the bottom. Hybrids count as ICE. Source: Vahan, Ministry of Road Transport and Highways; believed to exclude Telangana.";
+  else $("foot").innerHTML=(contrib?`Contribution = company's change in units ÷ all ${SEG[S.seg]}${fuel} units last year. All rows add up to the market's growth. pts = percentage points. `+(on?`For a ${end} in progress, the change uses the run-rate: sales to date ÷ ${done} days done × ${total} days${S.mode==="month"?"":"; a festive month can push it too high"}. `:""):share?`Share = company units ÷ all ${SEG[S.seg]}${fuel} units. pts = percentage points. The arrow next to a company is how many places it moved against its rank last year. n.m. = too few units to compare.`+(on?` The ${end} is not over, so share to date is compared with the full ${qn}.`:"")+" ":
     (on?`Run-rate = sales to date ÷ ${done} days done × ${total} days in the ${end}. It assumes the same daily pace for the rest of the ${end}${S.mode==="month"?"":", so a festive month can push it too high"}. `:"")+"n.m. = fewer than 100 units last year. ")+
     "Sorting applies to the companies shown; grouped rows stay at the bottom. Hybrids count as ICE. Source: Vahan, Ministry of Road Transport and Highways; believed to exclude Telangana.";
 }
@@ -259,62 +283,89 @@ function focusBar(note){
 
 /* Trend: the same month, quarter or full year across several years */
 const firstAnyFY = fyOf(firstY, firstM);
+const tIdx = () => S.mode==="fy" ? [0] : S.idxs;
+const tPs = f => tIdx().map(i=>periods(S.mode,f)[i]);
+function tLabel(){  /* e.g. Oct, Apr–Nov, Oct+Dec, Q3, Q1–Q2 */
+  const ix=tIdx(), L=i=>S.mode==="month"?periods("month",nowFY)[i].label:`Q${i+1}`;
+  if(S.mode==="fy") return "Full year";
+  if(ix.length===1) return L(ix[0]);
+  const runs=[]; ix.forEach(x=>{const r=runs[runs.length-1]; if(r&&x===r[1]+1) r[1]=x; else runs.push([x,x])});   /* Apr–Sep+Nov */
+  return runs.map(([a,b])=>a===b?L(a):`${L(a)}–${L(b)}`).join("+");
+}
+const tName = f => S.mode==="fy" ? `FY${f}` : tIdx().length===1 ? tPs(f)[0].name : `${tLabel()} FY${f}`;
 function trendYears(){
-  const out=[]; for(let f=firstAnyFY; f<=nowFY; f++){const p=periods(S.mode,f)[S.mode==="fy"?0:S.idx]; if(started(p)&&hasData(p)) out.push(f)} return out;
+  const out=[]; for(let f=firstAnyFY; f<=nowFY; f++) if(tPs(f).every(p=>started(p)&&hasData(p))) out.push(f); return out;
 }
 function trendPeriod(){
+  if(S.mode!=="fy"&&(S.idxsMode!==S.mode||!S.idxs||!S.idxs.length)){S.idxs=[S.idx??0]; S.idxsMode=S.mode; S.lastIdx=null}
   const box=$("period"), avail=trendYears();
-  let ys=(S.years||[]).filter(f=>avail.includes(f)); if(!ys.length) ys=[...avail]; S.years=ys;
+  /* S.years = the years picked (null = all); S.ys = those that have data for the months picked */
+  const ys=(S.years||[]).filter(f=>avail.includes(f)); S.ys=ys.length?ys:[...avail];
   const kids=[];
   if(S.mode!=="fy"){
     const ref=periods(S.mode,nowFY);
-    kids.push(...ref.map((p,i)=>btn(S.mode==="month"?p.label:`Q${i+1}`,S.idx===i,()=>go({idx:i}))));
+    const pickIdx=(i,e)=>{
+      let set=new Set(S.idxs);
+      if(e.shiftKey&&S.lastIdx!==null){for(let x=Math.min(S.lastIdx,i);x<=Math.max(S.lastIdx,i);x++) set.add(x)}
+      else if(e.ctrlKey||e.metaKey){set.has(i)?set.delete(i):set.add(i); if(!set.size) set.add(i)}
+      else set=new Set([i]);
+      S.lastIdx=i; const ix=[...set].sort((a,b)=>a-b); go({idxs:ix, idx:ix[ix.length-1]});
+    };
+    kids.push(...ref.map((p,i)=>btn(S.mode==="month"?p.label:`Q${i+1}`,S.idxs.includes(i),e=>pickIdx(i,e))));
+    const mh=document.createElement("span"); mh.className="hint"; mh.textContent=`Ctrl+click to add ${S.mode==="month"?"months":"quarters"} together, Shift+click for a range`; kids.push(mh);
     const br=document.createElement("div"); br.style.flexBasis="100%"; br.style.height="0"; kids.push(br);
   }
   const lab=document.createElement("span"); lab.className="ylab"; lab.textContent="Years"; kids.push(lab);
   const pick=(f,e)=>{
-    let set=new Set(S.years);
+    let set=new Set(S.ys);
     if(e.shiftKey&&S.lastClick!==null){const a=Math.min(S.lastClick,f), b=Math.max(S.lastClick,f); avail.filter(x=>x>=a&&x<=b).forEach(x=>set.add(x))}
     else if(e.ctrlKey||e.metaKey){set.has(f)?set.delete(f):set.add(f); if(!set.size) set.add(f)}
     else set=new Set([f]);
     S.lastClick=f; go({years:[...set].sort((a,b)=>a-b)});
   };
   for(let f=firstAnyFY; f<=nowFY; f++){
-    const p=periods(S.mode,f)[S.mode==="fy"?0:S.idx], ok=avail.includes(f);
-    kids.push(btn(`FY${f}${ongoing(p)?'<span class="live">in progress</span>':""}`,ok&&S.years.includes(f),e=>pick(f,e),!ok));
+    const ok=avail.includes(f);
+    kids.push(btn(`FY${f}${tPs(f).some(ongoing)?'<span class="live">in progress</span>':""}`,ok&&S.ys.includes(f),e=>pick(f,e),!ok));
   }
-  kids.push(btn("All",S.years.length===avail.length,()=>go({years:[...avail]})));
+  kids.push(btn("All",S.ys.length===avail.length,()=>go({years:null})));
   const hint=document.createElement("span"); hint.className="hint"; hint.textContent="Ctrl+click to add a year, Shift+click for a range"; kids.push(hint);
   box.replaceChildren(...kids);
 }
 let trend=null;
 function renderTrend(){
   drawBridge(null); months=null; document.querySelector(".wrap").style.display="";
-  const fuel=S.fuel==="all"?"":S.fuel==="ev"?" EV":" ICE", ix=S.mode==="fy"?0:S.idx;
+  const fuel=S.fuel==="all"?"":S.fuel==="ev"?" EV":" ICE", multi=tIdx().length>1;
   const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);
-  const d=S.years.map(f=>{const p=periods(S.mode,f)[ix], on=ongoing(p), total=(endOf(p)-startOf(p))/DAY+1, done=on?(ASOF-startOf(p))/DAY+1:total, s=sums(p), T=sum(s);
-    return {f,p,on,k:total/done,done,total,s,T,E:T*total/done}});
+  const d=S.ys.map(f=>{const s={}, e={}, parts=[]; let op=null, done=0, total=0;
+    for(const p of tPs(f)){const on=ongoing(p), tt=(endOf(p)-startOf(p))/DAY+1, dn=on?(ASOF-startOf(p))/DAY+1:tt, k=tt/dn, ps={}, pe={};
+      if(on){op=p; done=dn; total=tt}
+      for(const [c,n] of Object.entries(sums(p))){s[c]=(s[c]||0)+n; e[c]=(e[c]||0)+n*k; ps[c]=n; pe[c]=n*k}
+      const pr=shift(p), prior=hasData(pr)?sums(pr):null;
+      parts.push({f,p,name:p.name,short:S.mode==="month"?`${p.label} ${String(p.y).slice(2)}`:p.name,on,s:ps,e:pe,T:sum(ps),E:sum(pe),prior})}
+    return {f,name:tName(f),op,on:!!op,done,total,s,e,T:sum(s),E:sum(e),parts}});
   const first=d[0], last=d[d.length-1], many=d.length>1, gapY=last.f-first.f;
-  const V=(x,c)=>(x.s[c]||0)*x.k, SH=(x,c)=>x.E?V(x,c)/x.E*100:null;
+  const V=(x,c)=>x.e[c]||0, SH=(x,c)=>x.E?V(x,c)/x.E*100:null;
   const cagr=(a,b)=>!many||a<100?null:(b/a)**(1/gapY)-1;
   const cg=(a,b)=>{const g=cagr(a,b); if(!many) return '<span class="na">–</span>'; if(g===null) return '<span class="na">n.m.</span>'; const r=Math.abs(g*100).toFixed(1); return r==="0.0"?"0.0%":`<span class="${g>0?"up":"down"}">${g>0?"▲ +":"▼ −"}${r}%</span>`};
-  const what=S.mode==="fy"?"Full year":S.mode==="quarter"?`Q${ix+1}`:MN[first.p.m-1];
+  const what=tLabel();
   const rate=gapY>1?"CAGR":"Growth";
   $("title").textContent=`${SEG[S.seg]}${fuel}: ${what}, ${many?`FY${first.f} to FY${last.f}`:`FY${first.f}`}`;
   const prog=d.find(x=>x.on);
-  $("sub").textContent=(many?`${d.length} years: ${d.map(x=>x.p.name).join(", ")}.`:"Ctrl+click more years to see the trend.")+(prog?` ${prog.p.name} is in progress (${prog.done} of ${prog.total} days), so it shows the run-rate.`:"");
+  $("sub").textContent=(many?`${d.length} years: ${d.map(x=>x.name).join(", ")}.`:"Ctrl+click more years to see the trend.")+(prog?` ${prog.op.name} is in progress (${prog.done} of ${prog.total} days), so it shows the run-rate.`:"");
   const card=(l,v,c="")=>`<div class="card ${c}"><small>${l}</small><b>${v}</b></div>`;
-  let cards=card(`${first.p.name}${first.on?" (run-rate)":""}`,fmt(first.E),first.on?"rr":"");
-  if(many) cards+=card(`${last.p.name}${last.on?" (run-rate)":""}`,fmt(last.E),last.on?"rr":"")+card(gapY>1?`CAGR over ${gapY} years`:"Growth",cg(first.E,last.E));
+  let cards=card(`${first.name}${first.on?" (run-rate)":""}`,fmt(first.E),first.on?"rr":"");
+  if(many) cards+=card(`${last.name}${last.on?" (run-rate)":""}`,fmt(last.E),last.on?"rr":"")+card(gapY>1?`CAGR over ${gapY} years`:"Growth",cg(first.E,last.E));
   const cs0=new Set(); d.forEach(x=>Object.keys(x.s).forEach(c=>{if(c!=="Others"&&x.s[c]) cs0.add(c)}));
   const cs=[...cs0].sort((a,b)=>V(last,b)-V(last,a)||V(first,b)-V(first,a));
   if(S.focus&&cs.includes(S.focus)) cards+=card(`${S.focus}${many?`: share ${pc(SH(first,S.focus))} → ${pc(SH(last,S.focus))}`:`: share ${pc(SH(first,S.focus))}`}`,`${many?cg(V(first,S.focus),V(last,S.focus)):fmt(V(first,S.focus))}`,"rr");
   $("cards").innerHTML=cards;
   /* columns */
-  const yc=d.map((x,i)=>({k:i===d.length-1?"last":"y"+x.f,h:`${x.p.name}${x.on?"<br>run-rate":""}`,c:x.on?"rr":"",v:c=>V(x,c),s:v=>fmt(v)}));
-  const cols=yc.concat(many?[
+  const yc=d.map((x,i)=>({k:i===d.length-1?"last":"y"+x.f,h:`${!many&&multi?"Total<br>":""}${x.name}${x.on?"<br>run-rate":""}`,c:x.on?"rr":"",v:c=>V(x,c),s:v=>fmt(v)}));
+  const mc=!many&&multi?first.parts.map((pt,j)=>({k:"m"+j,h:`${pt.name}${pt.on?"<br>run-rate":""}`,c:pt.on?"rr":"",v:c=>pt.e[c]||0,s:v=>fmt(v)})):[];
+  const vc=mc.concat(yc);
+  const cols=vc.concat(many?[
     {k:"cagr",h:rate,v:c=>cagr(V(first,c),V(last,c)),s:(v,c)=>cg(V(first,c),V(last,c))},
-    {k:"sh",h:`Share<br>${first.p.name} → ${last.p.name}`,v:c=>SH(last,c),s:(v,c)=>`${pc(SH(first,c))} → ${pc(SH(last,c))}`},
+    {k:"sh",h:`Share<br>${first.name} → ${last.name}`,v:c=>SH(last,c),s:(v,c)=>`${pc(SH(first,c))} → ${pc(SH(last,c))}`},
     {k:"dsh",h:"Change<br>in share",c:"rr",v:c=>first.E<100?null:SH(last,c)-SH(first,c),s:v=>pts(v)}]
     :[{k:"sh",h:"Share",v:c=>SH(first,c),s:v=>pc(v)}]);
   const th=(key,label,c="")=>{const act=S.sort===key; return `<th class="${c}"${act?` aria-sort="${S.dir<0?"descending":"ascending"}"`:""}><button data-k="${key}" title="Sort"><span>${label}</span><i>${act?(S.dir<0?"▼":"▲"):"▲▼"}</i></button></th>`};
@@ -324,7 +375,7 @@ function renderTrend(){
   const sc=cols.find(c=>c.k===S.sort)||yc[yc.length-1], plain=(S.sort==="last"||!cols.some(c=>c.k===S.sort)&&S.sort!=="name")&&S.dir<0;
   if(S.sort==="name") show.sort((x,y)=>S.dir*x.localeCompare(y));
   else if(!plain) show.sort((x,y)=>{const m=sc.v(x), n=sc.v(y); return m===null||n===null?(m===null)-(n===null):S.dir*(m-n)});
-  const grp=(l,list)=>{const f=x=>list.reduce((s,c)=>s+V(x,c),0); return `<tr><td></td><td>${l}</td>`+yc.map((c,i)=>`<td class="${c.c}">${fmt(f(d[i]))}</td>`).join("")+
+  const grp=(l,list)=>{const f=x=>list.reduce((s,c)=>s+V(x,c),0); return `<tr><td></td><td>${l}</td>`+vc.map(col=>`<td class="${col.c}">${fmt(list.reduce((s,c)=>s+col.v(c),0))}</td>`).join("")+
     (many?`<td>${cg(f(first),f(last))}</td><td>${pc(first.E?f(first)/first.E*100:null)} → ${pc(last.E?f(last)/last.E*100:null)}</td><td class="rr">${first.E<100?pts(null):pts((last.E?f(last)/last.E*100:0)-(first.E?f(first)/first.E*100:0))}</td>`:`<td>${pc(first.E?f(first)/first.E*100:null)}</td>`)+"</tr>"};
   let h=show.map((c,i)=>`<tr data-c="${esc(c)}" class="${c===S.focus?"focus":""}"><td>${plain?cs.indexOf(c)+1:i+1}</td><td>${esc(c)}</td>`+cols.map(col=>`<td class="${col.c||""}">${col.s(col.v(c),c)}</td>`).join("")+"</tr>").join("");
   if(rest.length) h+=grp(`${rest.length} smaller companies`,rest);
@@ -333,40 +384,46 @@ function renderTrend(){
   document.querySelectorAll("tr[data-c]").forEach(r=>r.onclick=()=>setFocus(r.dataset.c===S.focus?"":r.dataset.c));
   focusBar(!S.focus||cs.includes(S.focus)?"":`No ${SEG[S.seg]}${fuel} sales in these years`);
   $("more").hidden=cs.length<=16; $("more").textContent=S.all?"Show top 15 only":"Show all companies"; $("more").onclick=()=>{S.all=!S.all;render()};
-  $("foot").innerHTML=`Each column is the whole ${S.mode==="fy"?"financial year":S.mode==="quarter"?"quarter":"month"}. ${prog?`A period still in progress shows the run-rate (sales to date ÷ days done × days in the period)${S.mode==="month"?"":", which can be too high after the festive months"}. `:""}`+
-    (many?`${rate} = ${gapY>1?`average yearly growth from ${first.p.name} to ${last.p.name}`:`growth from ${first.p.name} to ${last.p.name}`}. Share = company units ÷ all ${SEG[S.seg]}${fuel} units. pts = percentage points. n.m. = fewer than 100 units in the first year. `:"")+
+  $("foot").innerHTML=(multi?`Each column adds up ${what} of that financial year. `:`Each column is the whole ${S.mode==="fy"?"financial year":S.mode==="quarter"?"quarter":"month"}. `)+`${prog?`A ${S.mode==="fy"?"year":S.mode==="quarter"?"quarter":"month"} still in progress shows the run-rate (sales to date ÷ days done × days in the period)${S.mode==="month"?"":", which can be too high after the festive months"}. `:""}`+
+    (many?`${rate} = ${gapY>1?`average yearly growth from ${first.name} to ${last.name}`:`growth from ${first.name} to ${last.name}`}. Share = company units ÷ all ${SEG[S.seg]}${fuel} units. pts = percentage points. n.m. = fewer than 100 units in the first year. `:"")+
     "Sorting applies to the companies shown; grouped rows stay at the bottom. Hybrids count as ICE. Source: Vahan, Ministry of Road Transport and Highways; believed to exclude Telangana.";
-  trend={d,focus:S.focus&&cs.includes(S.focus)?S.focus:"",seg:SEG[S.seg]+fuel,V,SH}; drawTrend();
+  trend={d,multi,focus:S.focus&&cs.includes(S.focus)?S.focus:"",seg:SEG[S.seg]+fuel,V,SH}; drawTrend();
 }
 function drawTrend(){
   if(!trend) return;
-  const el=$("chart"), {d,focus}=trend; el.hidden=false;
-  const panels=[{title:`Whole ${trend.seg} market`,v:x=>x.T,e:x=>x.E}];
-  if(focus) panels.push({title:focus,v:x=>x.s[focus]||0,e:x=>trend.V(x,focus),sh:x=>trend.SH(x,focus)});
-  const W0=Math.max(el.clientWidth-30,panels.length*300), gap=28, pw=(W0-gap*(panels.length-1))/panels.length, H=300, L=46, Tp=40, Bt=48, n=d.length;
+  const el=$("chart"), {focus,multi}=trend; el.hidden=false;
+  const d=multi?trend.d.flatMap(x=>x.parts):trend.d;   /* the bars */
+  const grpOf=d.map(x=>trend.d.findIndex(y=>y.f===x.f)), G=.7;   /* a small gap between years */
+  const pos=d.map((_,i)=>multi?i+grpOf[i]*G:i), n=multi?d.length+(trend.d.length-1)*G:d.length;
+  const panels=[{title:`Whole ${trend.seg} market`,v:x=>x.T,e:x=>x.E,pr:x=>x.prior?Object.values(x.prior).reduce((a,b)=>a+b,0):null}];
+  if(focus) panels.push({title:focus,v:x=>x.s[focus]||0,e:x=>x.e[focus]||0,sh:x=>x.E?(x.e[focus]||0)/x.E*100:null,pr:x=>x.prior?x.prior[focus]||0:null});
+  const W0=Math.max(el.clientWidth-30,panels.length*300), gap=28, pw=(W0-gap*(panels.length-1))/panels.length, H=multi?316:300, L=46, Tp=40, Bt=multi?66:48;
+  const grow=(P,i)=>{const prev=multi?P.pr(d[i]):i?P.e(d[i-1]):null; return prev!==null&&prev>=100?P.e(d[i])/prev-1:null};
   let svg="";
   panels.forEach((P,pi)=>{
     const ox=pi*(pw+gap), max0=Math.max(1,...d.map(P.e)), raw=max0/4, mag=10**Math.floor(Math.log10(raw)), step=Math.max(1,[1,2,2.5,5,10].map(x=>x*mag).find(x=>x>=raw)), max=max0*1.15;
-    const y=v=>Tp+(max-v)/max*(H-Tp-Bt), sw=(pw-L)/n, bw=Math.min(56,sw*.55), cx=i=>ox+L+sw*(i+.5);
+    const y=v=>Tp+(max-v)/max*(H-Tp-Bt), sw=(pw-L)/n, bw=Math.min(56,sw*.62), cx=i=>ox+L+sw*(pos[i]+.5), tight=sw<64, fs=sw<58?"font-size:10px;":"";
     let g=`<text x="${ox}" y="14" style="font-size:13px;font-weight:600">${esc(P.title)}</text>`;
     for(let v=0;v<=max;v+=step) g+=`<line x1="${ox+L}" x2="${ox+pw}" y1="${y(v)}" y2="${y(v)}" stroke="#232833"/><text class="ax" x="${ox+L-8}" y="${y(v)+4}" text-anchor="end">${short(v)}</text>`;
     d.forEach((x,i)=>{
-      const a=P.v(x), e=P.e(x), prev=i?P.e(d[i-1]):null, gr=prev!==null&&prev>=100?e/prev-1:null;
+      const a=P.v(x), e=P.e(x), gr=grow(P,i);
       const hb=Math.max(a?1.5:0,y(0)-y(a)), he=x.on&&e>a?Math.max(2,y(a)-y(e)-2):0;
       g+=`<g class="b" data-p="${pi}" data-i="${i}"><rect x="${cx(i)-sw/2}" y="${Tp-20}" width="${sw}" height="${H-Tp+20}" fill="transparent"/>`+
         (he?`<rect class="m" x="${cx(i)-bw/2}" y="${y(a)-2-he}" width="${bw}" height="${he}" rx="${Math.min(4,he/2)}" fill="${COL.rr}"/>`:"")+
         (hb?`<rect class="m" x="${cx(i)-bw/2}" y="${y(0)-hb}" width="${bw}" height="${hb}" rx="${Math.min(4,hb/2)}" fill="${COL.total}"/>`:"")+
         `<text x="${cx(i)}" y="${y(Math.max(a,e))-7}" text-anchor="middle">${short(e)}</text>`+
-        `<text class="ax" x="${cx(i)}" y="${H-Bt+18}" text-anchor="middle">${esc(x.p.name)}</text>`+
+        `<text class="ax" x="${cx(i)}" y="${H-Bt+18}" text-anchor="middle">${esc(multi?(tight?x.p.label:x.name):x.name)}</text>`+
         (P.sh?`<text class="ax" x="${cx(i)}" y="${H-Bt+34}" text-anchor="middle">${pc(P.sh(x))} share</text>`
-          :gr!==null?`<text x="${cx(i)}" y="${H-Bt+34}" text-anchor="middle" style="fill:${gr>=0?COL.up:COL.down}">${gr>=0?"▲ +":"▼ −"}${Math.abs(gr*100).toFixed(1)}%</text>`:"")+"</g>";
+          :gr!==null?`<text x="${cx(i)}" y="${H-Bt+34}" text-anchor="middle" style="${fs}fill:${gr>=0?COL.up:COL.down}">${fs?"":gr>=0?"▲ ":"▼ "}${gr>=0?"+":"−"}${Math.abs(gr*100).toFixed(1)}%</text>`:"")+"</g>";
     });
+    if(multi&&tight) trend.d.forEach((y,gi)=>{const ii=d.map((x,i)=>i).filter(i=>grpOf[i]===gi), mid=(cx(ii[0])+cx(ii[ii.length-1]))/2;
+      g+=`<text x="${mid}" y="${H-Bt+56}" text-anchor="middle" style="font-size:12px;font-weight:600">FY${y.f}</text>`});
     svg+=g;
   });
   const key=(c,tx)=>`<span><i style="background:${c}"></i>${tx}</span>`;
-  el.innerHTML=`<div class="lg">${key(COL.total,"Actual sales")}${d.some(x=>x.on)?key(COL.rr,"Run-rate still to come"):""}${d.length>1?'<span style="color:var(--mute)">Growth under each bar is against the bar before it</span>':""}</div><svg width="${W0}" height="${H}" role="img" aria-label="Sales by year">${svg}</svg>`;
+  el.innerHTML=`<div class="lg">${key(COL.total,"Actual sales")}${d.some(x=>x.on)?key(COL.rr,"Run-rate still to come"):""}${multi?'<span style="color:var(--mute)">Growth under each bar is against the same month a year earlier</span>':d.length>1?'<span style="color:var(--mute)">Growth under each bar is against the bar before it</span>':""}</div><svg width="${W0}" height="${H}" role="img" aria-label="Sales by year">${svg}</svg>`;
   el.querySelectorAll("g.b").forEach(b=>{const x=d[+b.dataset.i], P=panels[+b.dataset.p], a=P.v(x), e=P.e(x);
-    const html=`<strong>${esc(P.title)}, ${esc(x.p.name)}</strong><br>${x.on?`To date: ${fmt(a)}<br>Run-rate: ${fmt(e)}`:`Sales: ${fmt(a)}`}${P.sh?`<br>Share: ${pc(P.sh(x))}`:""}`;
+    const html=`<strong>${esc(P.title)}, ${esc(x.name)}</strong><br>${x.on?`To date: ${fmt(a)}<br>Run-rate: ${fmt(e)}`:`Sales: ${fmt(a)}`}${P.sh?`<br>Share: ${pc(P.sh(x))}`:""}${grow(P,+b.dataset.i)!==null?`<br>${multi?"vs same month last year":"vs bar before"}: ${grow(P,+b.dataset.i)>=0?"+":"−"}${Math.abs(grow(P,+b.dataset.i)*100).toFixed(1)}%`:""}`;
     b.onmousemove=ev=>{const tip=$("tip"); tip.innerHTML=html; tip.hidden=false; tip.style.left=Math.min(ev.clientX+14,innerWidth-tip.offsetWidth-8)+"px"; tip.style.top=Math.max(8,Math.min(ev.clientY+14,innerHeight-tip.offsetHeight-8))+"px"};
     b.onmouseleave=()=>{$("tip").hidden=true}});
 }
@@ -431,12 +488,12 @@ const short=n=>n>=1e5?(n/1e5).toFixed(n%1e5?1:0)+"L":fmt(n);
 let bridge=null;
 function drawBridge(x){
   bridge=x; const el=$("chart"); el.hidden=!x; $("tip").hidden=true; if(!x){el.innerHTML="";return}
-  const E=x.T*x.k, top=[...x.cs].sort((a,b)=>Math.abs(x.chg(x.C(b),x.B(b)))-Math.abs(x.chg(x.C(a),x.B(a))));
-  const pick=top.filter((c,i)=>(i<8||c===S.focus)&&Math.round(x.chg(x.C(c),x.B(c)))!==0);
-  pick.sort((a,b)=>x.chg(x.C(b),x.B(b))-x.chg(x.C(a),x.B(a)));
-  const left=x.cs.filter(c=>!pick.includes(c)), oa=x.others[0]+left.reduce((s,c)=>s+x.C(c),0), ob=x.others[1]+left.reduce((s,c)=>s+x.B(c),0);
-  const steps=pick.map(c=>({n:c,c,a:x.C(c),b:x.B(c)})); if(Math.round(x.chg(oa,ob))!==0) steps.push({n:"All others",a:oa,b:ob});
-  let lv=x.O; steps.forEach(s=>{s.d=x.chg(s.a,s.b); s.from=lv; lv+=s.d; s.to=lv});
+  const E=x.ET, top=[...x.cs].sort((a,b)=>Math.abs(x.chg(x.C(b),x.B(b),x.Ex(b)))-Math.abs(x.chg(x.C(a),x.B(a),x.Ex(a))));
+  const pick=top.filter((c,i)=>(i<8||c===S.focus)&&Math.round(x.chg(x.C(c),x.B(c),x.Ex(c)))!==0);
+  pick.sort((a,b)=>x.chg(x.C(b),x.B(b),x.Ex(b))-x.chg(x.C(a),x.B(a),x.Ex(a)));
+  const left=x.cs.filter(c=>!pick.includes(c)), oa=x.others[0]+left.reduce((s,c)=>s+x.C(c),0), ob=x.others[1]+left.reduce((s,c)=>s+x.B(c),0), oe=x.others[2]+left.reduce((s,c)=>s+x.Ex(c),0);
+  const steps=pick.map(c=>({n:c,c,a:x.C(c),b:x.B(c),e:x.Ex(c)})); if(Math.round(x.chg(oa,ob,oe))!==0) steps.push({n:"All others",a:oa,b:ob,e:oe});
+  let lv=x.O; steps.forEach(s=>{s.d=x.chg(s.a,s.b,s.e); s.from=lv; lv+=s.d; s.to=lv});
   const levels=[x.O,E,...steps.map(s=>s.to)], hi=Math.max(...levels), lo=Math.min(...levels,x.T);
   let min=lo-(hi-lo)*.15; if(min<hi*.15||(x.on&&x.T<E*.9)) min=0;   // keep the grey part in true proportion when much is still to come
   const raw=(hi-min)/4||1, mag=10**Math.floor(Math.log10(raw)), step=[1,2,2.5,5,10].map(v=>v*mag).find(v=>v>=raw);
@@ -460,7 +517,7 @@ function drawBridge(x){
   el.innerHTML=`<div class="lg">${key(COL.up,"Added")}${key(COL.down,"Took away")}${key(COL.total,x.on?`Actual sales (${fmt(x.T)} so far)`:"Actual sales")}${x.on?key(COL.rr,`Run-rate still to come (${fmt(E-x.T)})`):""}${min>0?`<span style="color:var(--mute)">Scale starts at ${short(min)}, not zero</span>`:""}</div><svg width="${W}" height="${H}" role="img" aria-label="Bridge from ${esc(x.oldName)} to ${esc(x.newName)} by company">${g}</svg>`;
   el.querySelectorAll("g.b").forEach(b=>{
     const s=steps[+b.dataset.i], i=b.dataset.i;
-    const html=s?`<strong>${esc(s.n)}</strong><br>${esc(x.oldName)}: ${fmt(s.b)}<br>${x.on?`To date: ${fmt(s.a)}<br>Run-rate: ${fmt(s.a*x.k)}`:`${esc(x.newName)}: ${fmt(s.a)}`}<br>Change: ${units(s.d)} &nbsp;${pts(x.con(s.a,s.b))}`
+    const html=s?`<strong>${esc(s.n)}</strong><br>${esc(x.oldName)}: ${fmt(s.b)}<br>${x.on?`To date: ${fmt(s.a)}<br>Run-rate: ${fmt(s.e)}`:`${esc(x.newName)}: ${fmt(s.a)}`}<br>Change: ${units(s.d)} &nbsp;${pts(x.con(s.a,s.b,s.e))}`
       :i==="o"?`<strong>${esc(x.oldName)} (full ${x.end})</strong><br>${fmt(x.O)}`:`<strong>${esc(x.newName)}</strong><br>${x.on?`To date: ${fmt(x.T)}<br>Run-rate: ${fmt(E)}`:fmt(E)}<br>${growth(E,x.O)}`;
     b.onmousemove=e=>{const tip=$("tip"); tip.innerHTML=html; tip.hidden=false; tip.style.left=Math.min(e.clientX+14,innerWidth-tip.offsetWidth-8)+"px"; tip.style.top=Math.max(8,Math.min(e.clientY+14,innerHeight-tip.offsetHeight-8))+"px"};
     b.onmouseleave=()=>{$("tip").hidden=true};
