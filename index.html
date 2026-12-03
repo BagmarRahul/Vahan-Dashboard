@@ -33,13 +33,15 @@ h2{font:italic 500 27px/1.25 "Playfair Display",Georgia,serif;margin:34px 0 4px}
 .card.rr{background:var(--rr);border-color:var(--blue)}
 .card small{display:block;color:var(--mute);font-size:13px}
 .card b{display:block;font-size:27px;font-weight:600;line-height:1.3}
-.wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+.wrap{overflow:auto;max-height:calc(100vh - 40px);border:1px solid var(--line);border-radius:8px}
+thead th{position:sticky;top:0;z-index:2;box-shadow:inset 0 -1px 0 var(--line)}
+tr.tot td{font-weight:600;color:#fff;border-top:1px solid #3a4152}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;}
 th,td{padding:11px 14px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
 th:nth-child(2),td:nth-child(2){text-align:left;white-space:normal}
 th:first-child,td:first-child{text-align:center;width:52px;color:var(--mute)}
 th{font-weight:500;color:var(--mute);background:var(--panel);font-size:13px;vertical-align:bottom;line-height:1.35}
-td.rr,th.rr{background:var(--rr)} th.rr{color:#a9c8fb}
+td.rr{background:var(--rr)} th.rr{background:linear-gradient(var(--rr),var(--rr)) var(--panel);color:#a9c8fb}
 td.sep,th.sep{border-left:1px solid #3a4152}
 tr[data-c]{cursor:pointer}
 tr.focus td,tr.focus:hover td:not(.rr){background:rgba(71,132,225,.3);font-weight:600;color:#fff} tr.focus td:first-child{box-shadow:inset 4px 0 0 var(--blue)}
@@ -115,7 +117,7 @@ const [ay,am,ad] = D.asof.split("-").map(Number), ASOF = utc(ay,am-1,ad);
 const fyOf = (y,m) => (m>=4 ? y+1 : y) % 100;             // FY27 = Apr 2026 - Mar 2027
 const nowFY = fyOf(ay,am), firstY = D.first[0], firstM = D.first[1];
 const firstFY = fyOf(firstY, firstM) + (firstM===4 ? 0 : 1);  // first full financial year in the files
-const S = {years:null, lastClick:null, idxs:null, idxsMode:null, lastIdx:null, seg:"2W", fuel:"all", mode:"month", fy:nowFY, idx:null, all:false, focus:"", view:"master", sort:"cur", dir:-1};
+const S = {fmon:null, fLast:null, years:null, lastClick:null, idxs:null, idxsMode:null, lastIdx:null, seg:"2W", fuel:"all", mode:"month", fy:nowFY, idx:null, all:false, focus:"", view:"master", sort:"cur", dir:-1};
 try{S.focus=localStorage.getItem("vahanFocus")||""}catch(e){}
 function setFocus(c){S.focus=c; try{localStorage.setItem("vahanFocus",c)}catch(e){} render()}
 
@@ -171,6 +173,17 @@ function render(){
   if(S.mode==="fy"||fview){
     const list=[]; for(let f=nowFY;f>=firstFY;f--) list.push(f);
     box.replaceChildren(...list.map(f=>{const p=periods("fy",f)[0]; return btn(p.label+live(p),S.fy===f,()=>go({fy:f,idx:latest(S.mode,f)}))}));
+    if(fview){
+      const ms=periods("month",S.fy), sel=focusSel();
+      const pickF=(i,e)=>{let set=new Set(sel||[]);
+        if(e.shiftKey&&S.fLast!==null){for(let x=Math.min(S.fLast,i);x<=Math.max(S.fLast,i);x++) if(started(ms[x])) set.add(x)}
+        else if(e.ctrlKey||e.metaKey){set.has(i)?set.delete(i):set.add(i)}
+        else set=new Set([i]);
+        S.fLast=i; go({fmon:set.size?[...set].sort((a,b)=>a-b):null})};
+      const br=document.createElement("div"); br.style.flexBasis="100%"; br.style.height="0";
+      const hint=document.createElement("span"); hint.className="hint"; hint.textContent="Click a month to see only that month; Ctrl+click to add months, Shift+click for a range";
+      box.append(br,btn("All months",!sel,()=>go({fmon:null})),...ms.map((p,i)=>btn(p.label+live(p),!!sel&&sel.includes(i),e=>pickF(i,e),!started(p))),hint);
+    }
   }else{
     const lab=document.createElement("span"); lab.className="fy"; lab.textContent="FY"+S.fy;
     const prev=btn("‹",false,()=>go({fy:S.fy-1,idx:latest(S.mode,S.fy-1)}),S.fy<=firstFY), next=btn("›",false,()=>go({fy:S.fy+1,idx:latest(S.mode,S.fy+1)}),S.fy>=nowFY);
@@ -429,6 +442,11 @@ function drawTrend(){
 }
 
 /* Focus company: month by month for one financial year */
+function focusSel(){
+  if(!S.fmon) return null;
+  const ms=periods("month",S.fy), ok=S.fmon.filter(i=>started(ms[i]));
+  return ok.length&&ok.length<ms.filter(started).length?ok:null;
+}
 function renderFocus(){
   drawBridge(null); months=null; trend=null;
   const c=S.focus, fuel=S.fuel==="all"?"":S.fuel==="ev"?" EV":" ICE", f=S.fy;
@@ -442,7 +460,10 @@ function renderFocus(){
   const any=c&&list.some(r=>r.a||r.b);
   $("more").hidden=true; $("cards").innerHTML=""; $("thead").innerHTML=""; $("tbody").innerHTML="";
   document.querySelector(".wrap").style.display=any?"":"none";
-  $("title").textContent=c?`${c}: ${SEG[S.seg]}${fuel}, FY${f}`:"Choose a focus company";
+  const sel=focusSel(), inSel=r=>!sel||sel.includes(r.i);
+  const runs=[]; (sel||[]).forEach(x=>{const r=runs[runs.length-1]; if(r&&x===r[1]+1) r[1]=x; else runs.push([x,x])});
+  const slab=runs.map(([a,b])=>a===b?MN[(a+3)%12]:`${MN[(a+3)%12]}–${MN[(b+3)%12]}`).join("+");
+  $("title").textContent=c?`${c}: ${SEG[S.seg]}${fuel}, ${sel?slab+" ":""}FY${f}`:"Choose a focus company";
   const sells=Object.keys(SEG).filter(s=>D.rows.some(r=>r[1]===s&&r[2]===c&&r[3]>=12)).map(s=>SEG[s]).join(", ");
   $("sub").textContent=!c?"Pick a company below to see its monthly numbers.":!any?`No ${SEG[S.seg]}${fuel} sales in FY${f} or FY${f-1}. It sells in: ${sells||"none of these vehicle types"}.`
     :on?`In progress: ${done} of ${total} days of FY${f} done, up to ${date(ASOF)}.`:`Finished year. ${base?"":`FY${f-1} is not fully in the files, so some months have no comparison.`}`;
@@ -450,16 +471,22 @@ function renderFocus(){
   $("foot").innerHTML="YoY growth compares each month with the full same month last year. For the month in progress it uses the run-rate (sales to date ÷ days done × days in the month). The FY run-rate assumes the same daily pace for the rest of the year, so it can be too high after the festive months. n.m. = fewer than 100 units last year. Hybrids count as ICE. Source: Vahan, Ministry of Road Transport and Highways; believed to exclude Telangana.";
   if(!any) return;
   const card=(l,v,x="")=>`<div class="card ${x}"><small>${l}</small><b>${v}</b></div>`;
-  $("cards").innerHTML=card(on?`FY${f} to date`:`FY${f} sales`,fmt(T))+card(`FY${f-1} (full year)`,base?fmt(O):"–")+
-    (on?card("Run-rate: expected by end of year",fmt(T*k),"rr")+card("Expected growth",growth(T*k,O),"rr"):card("Growth",growth(T,O)));
+  const pk=list.filter(r=>inSel(r)&&r.a!==null), sOn=pk.some(r=>r.o), sBase=pk.every(r=>r.b!==null);
+  const sT=pk.reduce((s,r)=>s+r.a,0), sE=pk.reduce((s,r)=>s+r.e,0), sO=sBase?pk.reduce((s,r)=>s+r.b,0):null;
+  $("cards").innerHTML=sel
+    ? card(`${slab} FY${f}${sOn?" to date":""}`,fmt(sT))+card(`${slab} FY${f-1}`,sO===null?"–":fmt(sO))+
+      (sOn?card("Run-rate: expected by end of month",fmt(sE),"rr")+card("Expected growth",growth(sE,sO),"rr"):card("Growth",growth(sT,sO)))
+    : card(on?`FY${f} to date`:`FY${f} sales`,fmt(T))+card(`FY${f-1} (full year)`,base?fmt(O):"–")+
+      (on?card("Run-rate: expected by end of year",fmt(T*k),"rr")+card("Expected growth",growth(T*k,O),"rr"):card("Growth",growth(T,O)));
   const g=r=>r.b===null||r.b<100?null:r.e/r.b-1;
   const cols=[["m","Month",r=>r.i],["old",`FY${f-1}<br>(full month)`,r=>r.b],["cur",`FY${f}<br>sales`,r=>r.a],["gr","YoY<br>growth",g]];
   $("thead").innerHTML="<tr><th>S.No.</th>"+cols.map(([key,h])=>{const act=S.sort===key; return `<th class="${key==="gr"?"rr":""}"${act?` aria-sort="${S.dir<0?"descending":"ascending"}"`:""}><button data-k="${key}" title="Sort"><span>${h}</span><i>${act?(S.dir<0?"▼":"▲"):"▲▼"}</i></button></th>`}).join("")+"</tr>";
   document.querySelectorAll("th button").forEach(b=>b.onclick=()=>{const key=b.dataset.k; S.dir=S.sort===key?-S.dir:key==="m"?1:-1; S.sort=key; render()});
-  const v=(cols.find(x=>x[0]===S.sort)||cols[0])[2], rows=list.filter(r=>r.a!==null);
+  const v=(cols.find(x=>x[0]===S.sort)||cols[0])[2], rows=list.filter(r=>r.a!==null&&inSel(r));
   rows.sort((x,y)=>{const m=v(x), n=v(y); return m===null||n===null?(m===null)-(n===null):S.dir*(m-n)});
-  $("tbody").innerHTML=rows.map((r,i)=>`<tr><td>${i+1}</td><td>${r.p.label}${r.o?' <span class="mv na">in progress</span>':""}</td><td>${r.b===null?"–":fmt(r.b)}</td><td>${fmt(r.a)}${r.o?`<br><span class="rrn">run-rate ${fmt(r.e)}</span>`:""}</td><td class="rr">${growth(r.e,r.b)}</td></tr>`).join("");
-  months={list,f}; drawMonths();
+  $("tbody").innerHTML=rows.map((r,i)=>`<tr><td>${i+1}</td><td>${r.p.label}${r.o?' <span class="mv na">in progress</span>':""}</td><td>${r.b===null?"–":fmt(r.b)}</td><td>${fmt(r.a)}${r.o?`<br><span class="rrn">run-rate ${fmt(r.e)}</span>`:""}</td><td class="rr">${growth(r.e,r.b)}</td></tr>`).join("")+
+    (sel&&pk.length>1?`<tr class="tot"><td></td><td>Total ${slab}</td><td>${sO===null?"–":fmt(sO)}</td><td>${fmt(sT)}${sOn?`<br><span class="rrn">run-rate ${fmt(sE)}</span>`:""}</td><td class="rr">${growth(sE,sO)}</td></tr>`:"");
+  months={list,f,sel}; drawMonths();
 }
 let months=null;
 function drawMonths(){
@@ -471,7 +498,7 @@ function drawMonths(){
   const y=v=>Tp+(max-v)/max*(H-Tp-Bt), y0=y(0), OLD="#344e7a";
   const bar=(x,a,b,col)=>{const h=Math.max(1.5,y(a)-y(b)); return `<rect class="m" x="${x}" y="${y(b)}" width="${bw}" height="${h}" rx="${Math.min(4,h/2)}" fill="${col}"/>`};
   let g=""; for(let v=0;v<=max;v+=step) g+=`<line x1="${L}" x2="${W-4}" y1="${y(v)}" y2="${y(v)}" stroke="#232833"/><text class="ax" x="${L-8}" y="${y(v)+4}" text-anchor="end">${short(v)}</text>`;
-  list.forEach((r,i)=>{const x=L+sw*(i+.5); g+=`<g class="b" data-i="${i}"><rect x="${x-sw/2}" y="0" width="${sw}" height="${H}" fill="transparent"/>`+
+  list.forEach((r,i)=>{const x=L+sw*(i+.5); g+=`<g class="b" data-i="${i}"${months.sel&&!months.sel.includes(r.i)?' opacity=".25"':""}><rect x="${x-sw/2}" y="0" width="${sw}" height="${H}" fill="transparent"/>`+
     (r.b?bar(x-bw-1,0,r.b,OLD):"")+(r.a?bar(x+1,0,r.a,COL.total):"")+(r.o&&r.e>r.a?(()=>{const h=Math.max(2,y(r.a)-y(r.e)-2); return `<rect class="m" x="${x+1}" y="${y(r.a)-2-h}" width="${bw}" height="${h}" rx="${Math.min(4,h/2)}" fill="${COL.rr}"/>`})():"")+
     `<text class="ax" x="${x}" y="${H-10}" text-anchor="middle">${r.p.label}</text></g>`});
   const key=(c,tx)=>`<span><i style="background:${c}"></i>${tx}</span>`;
